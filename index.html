@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Energy Cost Estimator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .fade-in { animation: fadeIn 0.3s ease-out; }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-4 md:p-6">
+  <div id="app" class="max-w-4xl mx-auto"></div>
+
+  <script>
+    const ADJUSTMENTS = { GAS: 1.91, ELEC: 1.65, APPLIANCE_PER_PERSON: 15 };
+
+    const getEPCColor = (rating) => {
+      const colors = { A: 'bg-green-600', B: 'bg-green-500', C: 'bg-lime-500', D: 'bg-yellow-400', E: 'bg-orange-400', F: 'bg-orange-600', G: 'bg-red-600' };
+      return colors[rating?.toUpperCase()] || 'bg-gray-400';
+    };
+
+    const calculateCosts = (prop, occupants, heatedRooms) => {
+      const fuelAdj = prop.isGas ? ADJUSTMENTS.GAS : ADJUSTMENTS.ELEC;
+      const occupantFactor = 1 + (occupants - 2) * 0.15;
+      const roomFactor = heatedRooms / Math.max(prop.heatedRooms, 1);
+      const heatingAnnual = prop.heatingCostEPC * fuelAdj * roomFactor;
+      const hotWaterAnnual = prop.hotWaterCostEPC * fuelAdj * occupantFactor;
+      const lightingAnnual = prop.lightingCostEPC * ADJUSTMENTS.ELEC * occupantFactor;
+      const appliancesAnnual = occupants * ADJUSTMENTS.APPLIANCE_PER_PERSON * 12;
+      const totalAnnual = heatingAnnual + hotWaterAnnual + lightingAnnual + appliancesAnnual;
+      return {
+        heatingAnnual: Math.round(heatingAnnual),
+        hotWaterAnnual: Math.round(hotWaterAnnual),
+        lightingAnnual: Math.round(lightingAnnual),
+        appliancesAnnual: Math.round(appliancesAnnual),
+        totalAnnual: Math.round(totalAnnual),
+        monthlyEstimate: Math.round(totalAnnual / 12),
+        epcOriginalMonthly: Math.round((prop.heatingCostEPC + prop.hotWaterCostEPC + prop.lightingCostEPC) / 12),
+      };
+    };
+
+    let state = { postcode: '', loading: false, error: '', properties: [], selectedIndex: null, occupants: 2, heatedRooms: 5, result: null };
+
+    const searchEPC = async () => {
+      if (!state.postcode.trim()) return;
+      state.loading = true; state.error = ''; state.properties = []; state.selectedIndex = null; state.result = null;
+      render();
+
+      try {
+        const res = await fetch(`/api/search?postcode=${encodeURIComponent(state.postcode)}`);
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        state.properties = data.results || [];
+        if (state.properties.length === 0) state.error = `No EPC data found for ${state.postcode}`;
+      } catch (e) {
+        state.error = e.message;
+      }
+      state.loading = false;
+      render();
+    };
+
+    const selectProperty = (idx) => {
+      state.selectedIndex = idx;
+      state.heatedRooms = state.properties[idx].heatedRooms;
+      state.result = null;
+      render();
+    };
+
+    const calculate = () => {
+      const prop = state.properties[state.selectedIndex];
+      const costs = calculateCosts(prop, state.occupants, state.heatedRooms);
+      state.result = { ...prop, ...costs, occupants: state.occupants, heatedRooms: state.heatedRooms };
+      render();
+    };
+
+    const render = () => {
+      const prop = state.selectedIndex !== null ? state.properties[state.selectedIndex] : null;
+      
+      document.getElementById('app').innerHTML = `
+        <div class="mb-6">
+          <div class="flex items-center gap-3 mb-2">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center shadow-lg">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            </div>
+            <div>
+              <h1 class="text-2xl font-bold text-white">Energy Cost Estimator</h1>
+              <p class="text-slate-400 text-sm">Real EPC Data + 2026 Prices + Your Situation</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-slate-800/50 backdrop-blur border border-slate-700 rounded-2xl p-6 mb-6">
+          <div class="flex gap-3 mb-4">
+            <input type="text" id="postcode" value="${state.postcode}" placeholder="Enter postcode e.g. W3 7DT" 
+              class="flex-1 px-4 py-3 bg-slate-900/50 border border-slate-600 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 uppercase"/>
+            <button onclick="searchEPC()" ${state.loading ? 'disabled' : ''} 
+              class="px-6 py-3 bg-gradient-to-r from-emerald-500 to-cyan-500 text-white font-semibold rounded-xl hover:from-emerald-600 hover:to-cyan-600 disabled:opacity-50 transition-all">
+              ${state.loading ? 'Searching...' : 'Search'}
+            </button>
+          </div>
+          ${state.error ? `<p class="text-red-400 text-sm">${state.error}</p>` : ''}
+          
+          ${state.properties.length > 0 ? `
+            <div class="space-y-2 max-h-72 overflow-y-auto">
+              ${state.properties.map((p, i) => `
+                <button onclick="selectProperty(${i})" class="w-full p-4 rounded-xl text-left transition-all ${state.selectedIndex === i ? 'bg-emerald-500/20 border-2 border-emerald-500' : 'bg-slate-900/50 border border-slate-700 hover:border-slate-500'}">
+                  <div class="flex items-center justify-between gap-4">
+                    <div class="flex-1 min-w-0">
+                      <p class="text-white font-medium truncate">${p.address}</p>
+                      <p class="text-slate-400 text-sm">${p.propertyType} · ${p.totalFloorArea}m² · ${p.heatedRooms} rooms</p>
+                    </div>
+                    <div class="flex items-center gap-3">
+                      <div class="text-right">
+                        <p class="text-slate-300 text-sm">~£${p.baseMonthlyEstimate}</p>
+                        <p class="text-slate-500 text-xs">/month</p>
+                      </div>
+                      <div class="${getEPCColor(p.epcRating)} w-10 h-10 rounded-lg flex items-center justify-center">
+                        <span class="text-white font-bold">${p.epcRating}</span>
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        ${prop ? `
+          <div class="bg-slate-800/50 backdrop-blur border border-slate-700 rounded-2xl p-6 mb-6 fade-in">
+            <p class="text-white font-medium mb-4">${prop.address}</p>
+            <div class="grid grid-cols-2 gap-6 mb-6">
+              <div>
+                <label class="text-sm text-slate-400 mb-3 block">Occupants</label>
+                <div class="flex items-center gap-3">
+                  <button onclick="state.occupants = Math.max(1, state.occupants - 1); render()" class="w-12 h-12 bg-slate-700 rounded-xl text-white text-xl hover:bg-slate-600">−</button>
+                  <span class="text-3xl font-bold text-white w-16 text-center">${state.occupants}</span>
+                  <button onclick="state.occupants = Math.min(10, state.occupants + 1); render()" class="w-12 h-12 bg-slate-700 rounded-xl text-white text-xl hover:bg-slate-600">+</button>
+                </div>
+              </div>
+              <div>
+                <label class="text-sm text-slate-400 mb-3 block">Heated Rooms</label>
+                <div class="flex items-center gap-3">
+                  <button onclick="state.heatedRooms = Math.max(1, state.heatedRooms - 1); render()" class="w-12 h-12 bg-slate-700 rounded-xl text-white text-xl hover:bg-slate-600">−</button>
+                  <span class="text-3xl font-bold text-white w-16 text-center">${state.heatedRooms}</span>
+                  <button onclick="state.heatedRooms = Math.min(15, state.heatedRooms + 1); render()" class="w-12 h-12 bg-slate-700 rounded-xl text-white text-xl hover:bg-slate-600">+</button>
+                </div>
+              </div>
+            </div>
+            <button onclick="calculate()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-cyan-500 text-white font-semibold rounded-xl hover:from-emerald-600 hover:to-cyan-600 transition-all">Calculate Energy Costs</button>
+          </div>
+        ` : ''}
+
+        ${state.result ? `
+          <div class="bg-slate-800/50 backdrop-blur border border-slate-700 rounded-2xl overflow-hidden mb-6 fade-in">
+            <div class="p-6 border-b border-slate-700">
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <p class="text-slate-400 text-sm">${state.result.propertyType} · ${state.result.builtForm}</p>
+                  <h2 class="text-xl font-semibold text-white">${state.result.address}</h2>
+                  <p class="text-slate-400 text-sm mt-1">${state.result.totalFloorArea}m² · ${state.result.mainFuel}</p>
+                </div>
+                <div class="${getEPCColor(state.result.epcRating)} px-4 py-2 rounded-xl">
+                  <div class="text-white text-2xl font-bold">${state.result.epcRating}</div>
+                  <div class="text-white/80 text-xs text-center">EPC</div>
+                </div>
+              </div>
+            </div>
+            <div class="p-8 bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 text-center">
+              <p class="text-slate-400 text-sm mb-2">${state.result.occupants} occupants · ${state.result.heatedRooms} heated rooms</p>
+              <div class="flex items-center justify-center gap-2">
+                <span class="text-5xl font-bold text-white">£${state.result.monthlyEstimate}</span>
+                <span class="text-slate-400 text-xl">/month</span>
+              </div>
+              <p class="text-slate-500 text-sm mt-2">~£${state.result.totalAnnual}/year</p>
+              <div class="mt-4 inline-flex items-center gap-2 bg-slate-800/50 px-4 py-2 rounded-full">
+                <span class="text-slate-500 text-sm">vs EPC estimate £${state.result.epcOriginalMonthly}/mo</span>
+                <span class="text-red-400 text-sm font-medium">+${Math.round((state.result.monthlyEstimate / state.result.epcOriginalMonthly - 1) * 100)}%</span>
+              </div>
+            </div>
+            <div class="p-6 space-y-3">
+              <p class="text-sm text-slate-400 mb-2">Annual Breakdown (2026 prices)</p>
+              ${[
+                { label: 'Heating', value: state.result.heatingAnnual, color: 'from-orange-500 to-red-500' },
+                { label: 'Hot Water', value: state.result.hotWaterAnnual, color: 'from-cyan-500 to-blue-500' },
+                { label: 'Lighting', value: state.result.lightingAnnual, color: 'from-yellow-400 to-amber-500' },
+                { label: 'Appliances', value: state.result.appliancesAnnual, color: 'from-purple-500 to-pink-500' },
+              ].map(item => `
+                <div class="flex items-center gap-3">
+                  <span class="text-slate-400 text-sm w-20">${item.label}</span>
+                  <div class="flex-1 h-2 bg-slate-700 rounded-full overflow-hidden">
+                    <div class="h-full bg-gradient-to-r ${item.color} rounded-full" style="width: ${(item.value / state.result.totalAnnual) * 100}%"></div>
+                  </div>
+                  <span class="text-white text-sm w-16 text-right">£${item.value}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-slate-800/50 border border-slate-700 rounded-2xl p-6 fade-in">
+            <p class="text-sm text-slate-400 mb-4">Listing Preview</p>
+            <div class="bg-white rounded-xl p-5">
+              <div class="flex items-center justify-between gap-4">
+                <div class="flex items-center gap-4">
+                  <div class="${getEPCColor(state.result.epcRating)} w-14 h-14 rounded-xl flex items-center justify-center">
+                    <span class="text-white text-2xl font-bold">${state.result.epcRating}</span>
+                  </div>
+                  <div>
+                    <p class="text-gray-900 font-semibold text-lg">Energy Costs</p>
+                    <p class="text-gray-500 text-sm">Based on ${state.result.occupants} occupants</p>
+                  </div>
+                </div>
+                <div class="text-right">
+                  <p class="text-3xl font-bold text-gray-900">£${state.result.monthlyEstimate}</p>
+                  <p class="text-gray-500 text-sm">/month</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+      `;
+
+      document.getElementById('postcode')?.addEventListener('input', (e) => { state.postcode = e.target.value.toUpperCase(); });
+      document.getElementById('postcode')?.addEventListener('keypress', (e) => { if (e.key === 'Enter') searchEPC(); });
+    };
+
+    render();
+  </script>
+</body>
+</html>
